@@ -1,89 +1,168 @@
-The following command line options are valid:<br>
-<br>
---drive=<string>        selected drive/partition to dump mft for - if offline, only used to build paths (default: c:)<br>
---filter=<string>       optional, pattern to filter files<br>
---mft_filename=<string> optional, will use an offline mft dump<br>
---first_record=<int>    optional, first mft record to start enumerating (default: 16)<br>
---last_record=<int>     optional, last mft record to stop enumerating<br>
---record=<int>          optional, specific record (default: -1)<br>
---db3                   optional, will dump records to mft.db3 sqlite DB<br>
---encoding=<string>     optional, will set the sqlite encoding (default=utf-8)<br>
---csv                   optional, will dump records to mft.csv<br>
---separator=<string>    optional, will replace | by another separator in the csv file<br>
---dr                    optional, will display dataruns i.e clusters used by a file - needs filter flag<br>
---dr_backup             optional, will dump dataruns i.e clusters used by a file - needs dr flag<br>
---dt                    optional, will display deleted files only<br>
---mft_backup            optional, will backup the mft to mft.dmp - not supported in offline mode or if mft is<br>
-                        fragmented<br>
-<br>
-Here below some powershell examples to play with the sqlite DB:<br>
--select.ps1 is a powershell example to query the mft.db3.<br>
--select-BIG25.ps1 will output top 25 biggest files.<br>
--select-OLD25.ps1 will output top 25 oldest files.<br>
--select-SIZEBEFORE2020.ps1 will output the sum of filesizes changed prior to 2020.<br>
--select-SIZEPERYEAR.ps1 will output the sum of filesizes per year.<br>
--select-COMPRESSED.ps1 will display files with flag=compressed.<br>
--select-CSV.ps1 will create a CSV file listing all files prior to 2020 out of the DB3.<br>
--select-delete-file.ps1 will deleted all files prior to 1996 out of the DB3.<br>
-you can download <b>system.data.sqlite</b> for powershell (recommended : sqlite-netFx46-binary-bundle-x64-2015-1.0.119.0) here : https://www.sqlite.org/download.html <br>
-<br>
-Some notes/thoughts:<br>
-<br>
-If the MFT is <b>fragmented</b>, you will need to backup it with extents-win64 like this:<br>
-extents-win64.exe f:\\$mft c:\\temp\mft.dmp<br>
-Although I recommend the use of extents-win64.exe, you can also backup a fragmented mft the followong way ( a file named _$mft will be created on your folder) :<br>
-mft-win32.exe --drive=f: --filter=$mft --first_record=0 --last_record=15 --dr --dr_backup<br>
-or<br>
-mft-win32.exe --drive=f: --record=0  --dr --dr_backup (since $mft is always at record=0)
-<br><br>
-Then dump the mft like this (skip --db3 if you want to dump to the console) : mft-win32.exe --drive=f: --mft_filename=c:\\temp\mft.dmp --db3 <br>
-<br>
-If the MFT is <b>not fragmented</b>, then this is as simple as run the following command : mft-win32.exe --drive=f:<br>
-<br>
-Both <b>MBR</b> and <b>GPT</b> partitions are supported.<br>
-<br><br>
-About <b>dataruns</b>, you can restore a file (deleted or not) with the following command : mft-win32.exe --drive=f: --record=26375 --dr --dr_backup<br><br>
-Some notes about the retrieved filerecords fields:<br>
-<br>
-<b>FileCreationTime</b> is the time that the file was created on a disk partition.<br>
-It will be updated if you move a file to a different partition/disk on your computer, but because the content hasn't changed, the LastWriteTime won't be.<br>
-So you can end up in a situation where your FileCreationTime is later than your FileChangeTime.<br>
-<br>
-<b>FileChangeTime</b> is the time that the file content was updated. Actually the only field you can really trust.<br>
-<br>
-<b>LastWriteTime</b> is the same as FileChangeTime except that it will also be updated when metadata is changed (r/w, acl, etc). <br>
-This date and time refers to when the MFT record itself was last changed. This date and time field is not displayed to a user.<br>
-<br>
-<b>LastAccessTime</b> cannot be trusted as it can be disabled and not all windows OS's have the same settings here.<br>
-Simply cannot be trusted...<br>
-<br>
-<b>Beware</b>, datetime is stored as text in db3 using your regional settings : do not use date/time functions against that stored data but use string functions.
-Alternative in a future version would be to store dates in ISO8601 format YYYY-MM-DD HH:MM:SS.SSS.
-<br><br>
-<b>Default encoding</b> is UTF-8 however you can use --encoding=UTF-16 if you are struggling with ascii characters > 127 (which will be stored as blob in UTF-8 mode and possibly troublesome on a UTF-16 console).
-<br><br>
-<b>FileAttributes</b> is also stored - below the possible values<br>
-<br>
-Value	Description<br>
-0x0001	Read only<br>
-0x0002	Hidden<br>
-0x0004	System<br>
-0x0020	Archive<br>
-0x0040	Device<br>
-0x0080	Normal<br>
-0x0100	Temporary<br>
-0x0200	Sparse file<br>
-0x0400	Reparse point<br>
-0x0800	Compressed<br>
-0x1000	Offline<br>
-0x2000	Content not indexed<br>
-0x4000	Encrypted<br>
-<br><br>
-<b>Flags</b> is also stored - below the possible values (1 is a file, 3 is a directory...)<br>
-<br>
-Flag	Description<br>
-0x00	Record is not in use (i.e deleted)<br>
-0x01	Record is in use<br>
-0x02	Record is a directory (FileName index present)<br>
-0x04	Record is an exension (Set for records in the $Extend directory)<br>
-0x08	Special index present (Set for non-directory records containing an index: $Secure, $ObjID, $Quota, $Reparse)<br>
+# MFT Parse (`mft-win32`)
+
+A Windows command-line utility for parsing the NTFS Master File Table (MFT). It enumerates file records from a live volume or an offline MFT dump, reconstructs file paths, extracts metadata (timestamps, attributes, sizes), and exports the results to the console, CSV, or a SQLite database. It can also walk the data runs of a file to display or carve its cluster allocation.
+
+## Features
+
+- **Live and offline modes** — parse the MFT directly from a mounted drive, or from a previously dumped MFT file.
+- **Full directory-tree reconstruction** — resolves each file's path by recursively walking parent-directory records.
+- **Metadata extraction** — record number, parent reference, file name, path, size, creation/change/write/access timestamps, resident/non-resident status, on-disk location, record flags, and file attributes.
+- **Deleted-file enumeration** — filter for records whose flags indicate the record is no longer in use.
+- **Data-run analysis** — decode the run list of a non-resident `$DATA` attribute (VCN → LCN mapping, cluster counts).
+- **File carving / restoration** — dump the clusters of a matching file into `_<filename>`.
+- **Multiple output formats** — console (pipe-delimited), CSV with a configurable separator, or SQLite (`mft.db3`) with UTF-8 or UTF-16 encoding.
+- **MFT backup** — write the MFT to `mft.dmp` for offline analysis.
+
+## Building
+
+The project is written in Object Pascal and compiled with Lazarus/FPC:
+
+```bat
+build.cmd
+```
+
+Dependencies:
+
+- `..\rcmdline-master\rcmdline.pas` — command-line parser
+- `utils.pas`, `utilsdb.pas` — NTFS helpers and SQLite persistence
+- `sqlite3.dll` (bundled) — SQLite runtime for PowerShell and DB export
+
+## Usage
+
+```
+mft-win32.exe [options]
+mft-win32.exe --help
+```
+
+### Options
+
+| Option | Type | Description |
+|---|---|---|
+| `--drive=<string>` | string | Drive/partition to dump the MFT for. In offline mode it is only used to build paths. Default: `c:` |
+| `--filter=<string>` | string | Optional pattern to filter files (case-insensitive substring match). `*` means no filter. |
+| `--mft_filename=<string>` | string | Optional path to an offline MFT dump to parse instead of the live volume. |
+| `--first_record=<int>` | int | Optional first MFT record to start enumerating. Default: `16` |
+| `--last_record=<int>` | int | Optional last MFT record to stop enumerating. Default: `0` (last record) |
+| `--record=<int>` | int | Optional single specific record to process. Default: `-1` (disabled) |
+| `--db3` | flag | Dump records to the SQLite database `mft.db3` |
+| `--encoding=<string>` | string | SQLite encoding. Default: `utf-8`; use `UTF-16` for characters above ASCII 127 |
+| `--csv` | flag | Dump records to `mft.csv` |
+| `--separator=<string>` | string | Replace the default `\|` CSV separator with another character |
+| `--dr` | flag | Display data runs (clusters used by a file). Requires `--filter` or `--record` |
+| `--dr_backup` | flag | Carve the file's clusters into `_<filename>`. Requires `--dr` (disabled in offline mode) |
+| `--dt` | flag | Display deleted files only |
+| `--mft_backup` | flag | Backup the MFT to `mft.dmp`. Not supported in offline mode or when the MFT is fragmented |
+
+## Output Fields
+
+Records are emitted with the following fields:
+
+```
+mft_record_no | ParentReferenceNo | fileName | filepath | FileSize |
+FileCreationTime | FileChangeTime | LastWriteTime | LastAccessTime |
+CurrentRecordLocator | resident | location | flags
+```
+
+## Understanding the Timestamp Fields
+
+- **FileCreationTime** — when the record was created on the partition. Moving a file to a different partition updates this value while the content stays unchanged, so it can legitimately be *later* than the change time.
+- **FileChangeTime** — when the file content was last updated. The most reliable timestamp of the set.
+- **LastWriteTime** — like the change time, but also updated on metadata changes (attributes, ACLs). Refers to the last change of the MFT record itself; not normally shown to end users.
+- **LastAccessTime** — unreliable: last-access updates can be disabled, and settings differ across Windows versions. Treat with caution.
+
+> **Note:** Datetimes are stored as text using the regional settings of the machine. In the SQLite database, do not apply date/time functions to these columns — use string functions instead. A future version may store dates in ISO 8601 (`YYYY-MM-DD HH:MM:SS.SSS`).
+
+## File Attributes
+
+| Value | Meaning |
+|---|---|
+| `0x0001` | Read-only |
+| `0x0002` | Hidden |
+| `0x0004` | System |
+| `0x0020` | Archive |
+| `0x0040` | Device |
+| `0x0080` | Normal |
+| `0x0100` | Temporary |
+| `0x0200` | Sparse file |
+| `0x0400` | Reparse point |
+| `0x0800` | Compressed |
+| `0x1000` | Offline |
+| `0x2000` | Content not indexed |
+| `0x4000` | Encrypted |
+
+## Record Flags
+
+| Flag | Meaning |
+|---|---|
+| `0x00` | Record is not in use (deleted) |
+| `0x01` | Record is in use |
+| `0x02` | Record is a directory (file-name index present) |
+| `0x04` | Record is an extension (set for records in `$Extend`) |
+| `0x08` | Special index present (set for non-directory records containing an index: `$Secure`, `$ObjID`, `$Quota`, `$Reparse`) |
+
+## Typical Workflows
+
+### Non-fragmented MFT (simple case)
+
+```bat
+mft-win32.exe --drive=f:
+```
+
+### Fragmented MFT — backup and work offline
+
+If the MFT is fragmented, back it up first and parse the dump:
+
+```bat
+extents-win64.exe f:\$MFT c:\temp\mft.dmp
+```
+
+Or, using this tool itself:
+
+```bat
+mft-win32.exe --drive=f: --filter=$mft --first_record=0 --last_record=15 --dr --dr_backup
+:: $MFT is always record 0:
+mft-win32.exe --drive=f: --record=0 --dr --dr_backup
+```
+
+Then parse the dump:
+
+```bat
+mft-win32.exe --drive=f: --mft_filename=c:\temp\mft.dmp --db3
+```
+
+(Skip `--db3` to dump to the console instead.)
+
+### Restore a file from its data runs
+
+Carve a specific record's clusters into `_<filename>`:
+
+```bat
+mft-win32.exe --drive=f: --record=26375 --dr --dr_backup
+```
+
+### Deleted-file enumeration
+
+```bat
+mft-win32.exe --drive=f: --dt
+```
+
+## Querying the SQLite Database
+
+The `select-*.ps1` scripts query `mft.db3` via PowerShell. Download **System.Data.SQLite** for PowerShell (recommended: `sqlite-netFx46-binary-bundle-x64-2015-1.0.119.0`) from <https://www.sqlite.org/download.html>.
+
+| Script | Purpose |
+|---|---|
+| `select.ps1` | General example of querying `mft.db3` |
+| `select-BIG25.ps1` | Top 25 largest files |
+| `select-OLD25.ps1` | Top 25 oldest files |
+| `select-SIZEBEFORE2020.ps1` | Sum of file sizes changed before 2020 |
+| `select-SIZEPERYEAR.ps1` | Sum of file sizes per year |
+| `select-COMPRESSED.ps1` | Files with the compressed flag set |
+| `select-CSV.ps1` | Export all files prior to 2020 from the DB to CSV |
+| `select-delete-file.ps1` | Delete all records prior to 1996 from the DB |
+
+## Compatibility Notes
+
+- Both **MBR** and **GPT** partition layouts are supported.
+- The parser refuses to run if the MFT itself is sparse, encrypted, or compressed, since the data structures would not be reliable.
+- When the MFT is fragmented and no backup is taken, results may be inconsistent — the tool warns about this at startup.
