@@ -278,7 +278,7 @@ begin
       exit;
     end;
 
-    ParentRecordLocator := MASTER_FILE_TABLE_LOCATION + ParentRecordNumber*BytesPerFileRecord;
+    ParentRecordLocator := MASTER_FILE_TABLE_LOCATION + Int64(ParentRecordNumber)*BytesPerFileRecord;
 
     // Memory Allocation / Prepares the buffer structure which will contain the File Record
     SetLength(MFTData,BytesPerFileRecord);
@@ -642,7 +642,7 @@ begin
   for CurrentRecordCounter := first_record to last_record do //0 if you want $mft etc
   begin
 
-    CurrentRecordLocator := MASTER_FILE_TABLE_LOCATION + CurrentRecordCounter*BytesPerFileRecord;
+    CurrentRecordLocator := MASTER_FILE_TABLE_LOCATION + Int64(CurrentRecordCounter)*BytesPerFileRecord;
 
     // Memory Allocation / Prepares the buffer structure which will contain each File Record
     SetLength(MFTData,BytesPerFileRecord);

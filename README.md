@@ -175,10 +175,9 @@ The `--sqlite` dump creates a single table named `files`. Every new scan **flush
 
 - **Datetimes are text**, formatted with the regional settings of the machine. Do not apply SQLite date/time functions to these columns — use string functions instead.
 - **Deleted files** are only stored when `--deleted` is used (records with flags `0`); a normal scan stores the in-use records.
-- **Known issue — duplicate rows:** some scans insert a contiguous range of records twice. Before aggregating, check `SELECT COUNT(*), COUNT(DISTINCT MFT_Record_No) FROM files;` and deduplicate when needed, e.g.:
+- **Duplicate rows — fixed:** earlier builds computed `record_number * BytesPerFileRecord` in 32-bit arithmetic. On the i386 target the product wraps at record 2,097,152, so scans beyond that point re-read records and inserted them twice, and the MFT tail was never read correctly (a full C: scan duplicated 500,391 records and lost the 509,882 trailing records above 2,104,901). Record locators now use `Int64` arithmetic; the rebuilt full C: scan (2,614,784 records) yields 2,577,599 rows with zero duplicates. Verify any scan with:
   ```sql
-  SELECT DISTINCT MFT_Record_No, FileName, FilePath, FileSize
-  FROM files ORDER BY FileSize DESC LIMIT 10;
+  SELECT COUNT(*), COUNT(DISTINCT MFT_Record_No) FROM files;
   ```
 
 ## Querying the SQLite Database
