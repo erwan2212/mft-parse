@@ -18,7 +18,7 @@ var
 
   function insert_db_wide(MFT_Record_No:dword;ParentReferenceNo:int64;filename,filepath:widestring;filesize:int64;FileCreationTime,FileChangeTime,LastWriteTime,LastAccessTime:string;FileAttributes:dword;flags:word):boolean;
   function insert_db(MFT_Record_No:dword;ParentReferenceNo:int64;filename,filepath:string;filesize:int64;FileCreationTime,FileChangeTime,LastWriteTime,LastAccessTime:string;FileAttributes:dword;flags:word):boolean;
-  function create_db(encoding:string=''):boolean;
+  function create_db(encoding:string='';dbname:string='mft.db3'):boolean;
   function close_db:boolean;
   procedure sqlite_version();
 
@@ -83,7 +83,7 @@ begin
    // Insertion d'un enregistrement
          Query.SQL.Text := 'INSERT INTO files (MFT_Record_No, ParentReferenceNo, FileName, FilePath, FileSize, FileCreationTime, FileChangeTime, LastWriteTime, LastAccessTime, FileAttributes, Flags) ' +
                            'VALUES (:MFT_Record_No, :ParentReferenceNo, :FileName, :FilePath, :FileSize, :FileCreationTime, :FileChangeTime, :LastWriteTime, :LastAccessTime, :FileAttributes, :Flags)';
-         Query.Prepare;
+         //Query.Prepare;
          Query.Params.ParamByName('MFT_Record_No').AsInteger := MFT_Record_No;
          Query.Params.ParamByName('ParentReferenceNo').AsLargeInt := ParentReferenceNo;
          Query.Params.ParamByName('FileName').AsString := FileName;
@@ -120,33 +120,30 @@ YYYY-MM-DD HH:MM:SS.SSS
 ... or else dont use date and time functions against the stored data
 }
 
-function create_db(encoding:string=''):boolean;
+function create_db(encoding:string='';dbname:string='mft.db3'):boolean;
 var
 //Query: TSQLQuery;
   lib:thandle;
 begin
-  {$i-}deletefile('mft.db3'){$i-};
+  {$i-}deletefile(PChar(dbname)){$i-};
   result:=false;
   try
   //init
   Conn := TSQLite3Connection.Create(nil);
   Trans := TSQLTransaction.Create(nil);
-  if query=nil then Query := TSQLQuery.Create(nil);
+  Query := TSQLQuery.Create(nil);
   //config
-  Conn.DatabaseName := 'mft.db3';
+  Conn.DatabaseName := dbname;
   Conn.Transaction := Trans;
-  Trans.Database := Conn;
+  //Trans.Database := Conn;  //needed?
   Query.Database := Conn;
-  Query.Transaction := Trans; //needed?
+  //Query.Transaction := Trans; //needed?
   //
   Conn.Open;
   Trans.StartTransaction;
+  //writeln('query.Transaction.Active='+BoolToStr (query.Transaction.Active)) ;
 
   //sqlite_version;
-
-  //Conn.ExecuteDirect('PRAGMA synchronous = OFF;'); //or normal --> Safety level may not be changed inside a transaction
-
-  //Conn.ExecuteDirect('PRAGMA journal_mode = MEMORY;');   //or OFF
 
   //chcp 65001 ?
   if encoding<>'' then
@@ -154,6 +151,16 @@ begin
        writeln('setting ENCODING to '+encoding);
        Conn.ExecuteDirect('pragma ENCODING="'+encoding+'";');
      end;
+
+  {
+  Conn.ExecuteDirect('PRAGMA journal_mode= off;'); //memory or off
+  Conn.ExecuteDirect('PRAGMA locking_mode = EXCLUSIVE;');
+  Conn.ExecuteDirect('PRAGMA temp_store = MEMORY;');
+  Conn.ExecuteDirect('PRAGMA cache_size = 4000000;');
+  }
+  //Conn.ExecuteDirect('PRAGMA synchronous = OFF;'); //or normal --> Safety level may not be changed inside a transaction
+
+
 
   {
   lib:=loadlibrary('sqlite3.dll');
@@ -182,7 +189,7 @@ begin
    Trans.Commit;
    //Query.Free;
    writeln('***************************************');
-   writeln('database mft.db3 created');
+   writeln('database '+dbname+' created');
    result:=true;
     except
     on e:exception do writeln(e.message);
@@ -200,7 +207,7 @@ begin
   trans.free;
   Conn.Free;
   writeln('***************************************');
-  writeln('database mft.db3 closed');
+  writeln('database closed');
   result:=true;
   except
     on e:exception do writeln(e.message);

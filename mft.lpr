@@ -15,6 +15,7 @@ const
   atAttributeData = $80;
 
 var
+  count:longint;
   //default value below needed for offline mode
   BytesPerFileRecord: Word=1024;
   BytesPerCluster: Word=4096;
@@ -37,6 +38,13 @@ var
   encoding:string='';
   separator:string='';
   dr_backup:boolean=false;
+  datarun_opt:boolean=false;
+  deleted_opt:boolean=false;
+  backup_opt:boolean=false;
+  outfilename:string='';
+  csvfilename:string='mft.csv';
+  db3filename:string='mft.db3';
+  dmpfilename:string='mft.dmp';
   first_record:longint=16;
   last_record:longint=0;
   one_record:longint=-1;
@@ -350,7 +358,7 @@ var
 begin
    if hcsvfile=thandle(-1) then
       begin
-      hcsvfile := CreateFile('mft.csv', GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE, nil, CREATE_ALWAYS, 0, 0);
+      hcsvfile := CreateFile(PChar(csvfilename), GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE, nil, CREATE_ALWAYS, 0, 0);
       tmp:='mft_record_no|ParentReferenceNo|fileName|filepath|FileSize|FileCreationTime|FileChangeTime|LastWriteTime|LastAccessTime|CurrentRecordLocator|resident|location|flags'+#13#10;
       if sep<>'' then tmp:=stringreplace(tmp,'|',sep,[rfReplaceAll]);
       writefile(hcsvfile,tmp[1],length(tmp),dwwritten,nil);
@@ -562,7 +570,7 @@ begin
      closehandle(hDevice );
      exit;
      end;
-  dst := CreateFile( PChar('mft.dmp' ), GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE,
+  dst := CreateFile( PChar(dmpfilename), GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE,
                          nil, CREATE_ALWAYS , FILE_FLAG_SEQUENTIAL_SCAN, 0);
   SetFilePointer(hDevice, Int64Rec(MASTER_FILE_TABLE_LOCATION).Lo,
                  @Int64Rec(MASTER_FILE_TABLE_LOCATION).Hi, FILE_BEGIN);
@@ -575,7 +583,7 @@ begin
   end;
   closehandle(dst);
   closehandle(hDevice );
-  writeln('mft backuped to mft.dmp');
+  writeln('mft backuped to '+dmpfilename);
   exit;
   end;
 
@@ -840,9 +848,10 @@ begin
 
       if bdatarun=false then
       begin
-      if (filter<>'') then
+      //if (filter<>'') then
+      if ((filter<>'') and (pos(lowercase(filter),lowercase(filename))>0) ) then
          begin
-         if (pos(lowercase(filter),lowercase(filename))>0) then
+         //if (pos(lowercase(filter),lowercase(filename))>0) then
             if sql=false then
                begin
                      if csv=false
@@ -856,7 +865,7 @@ begin
                          else insert_db(pFileRecord^.MFT_Record_No,ParentReferenceNo,string(fileName),filepath,FileSize,FormatDateTime('c',FileCreationTime),FormatDateTime('c',FileChangeTime),FormatDateTime('c',LastWriteTime),FormatDateTime('c',LastAccessTime),FileAttributes,flags );
                end; //sql=true
          end //if (filter<>'') then
-         else
+         else if filter='' then
          begin
          if sql=false then
             begin
@@ -915,36 +924,78 @@ begin
 
   cmd := TCommandLineReader.create;
   cmd.declareString('drive', 'selected drive/partition to dump mft for - if offline, only used to build paths','c:');
+  cmd.addAbbreviation('d');
   cmd.declareString('filter', 'optional, pattern to filter files','');
+  cmd.addAbbreviation('f');
   cmd.declareString('mft_filename', 'optional, will use an offline mft dump');
+  cmd.addAbbreviation('o');
   cmd.declareInt ('first_record', 'optional, first mft record to start enumerating',16);
-  cmd.declareInt ('last_record', 'optional, last mft record to stop enumerating',0);
+  cmd.declareInt ('last_record', 'optional, last mft record to stop enumerating (0 = last record)',0);
   cmd.declareInt ('record', 'optional, specific record',-1);
-  cmd.declareflag('db3', 'optional, will dump records to mft.db3 sqlite DB');
-  cmd.declareflag('csv', 'optional, will dump records to mft.csv');
+  cmd.addAbbreviation('r');
+  cmd.declareflag('sqlite', 'optional, will dump records to a sqlite DB');
+  cmd.declareflag('db3', 'alias of --sqlite');
+  cmd.declareflag('csv', 'optional, will dump records to a CSV file');
   cmd.declareString('separator', 'optional, will replace | by another separator in the csv file');
   cmd.declareString('encoding', 'optional, will set the sqlite encoding (default=utf-8)','');
-  cmd.declareflag('dr', 'optional, will display dataruns i.e clusters used by a file - needs filter flag');
-  cmd.declareflag('dr_backup', 'optional, will dump dataruns i.e clusters used by a file - needs dr flag');
-  cmd.declareflag('dt', 'optional, will display deleted files');
-  cmd.declareflag('mft_backup', 'optional, will backup the mft to mft.dmp - not supported in offline mode or if mft is fragmented');
+  cmd.declareflag('datarun', 'optional, will display dataruns i.e clusters used by a file - needs --filter or --record');
+  cmd.declareflag('dr', 'alias of --datarun');
+  cmd.declareflag('carve', 'optional, will carve the file clusters to _<filename> - needs --datarun');
+  cmd.declareflag('dr_backup', 'alias of --carve');
+  cmd.declareflag('deleted', 'optional, will display deleted files only');
+  cmd.declareflag('dt', 'alias of --deleted');
+  cmd.declareflag('all', 'optional, will start enumeration at record 0 (includes system records)');
+  cmd.declareflag('mft_backup', 'optional, will backup the mft - not supported in offline mode or if mft is fragmented');
+  cmd.declareString('out', 'optional, output file for --csv / --sqlite / --mft_backup','');
 
   cmd.parse(cmdline);
 
   drive:=cmd.readString ('drive');
   filter:=cmd.readString ('filter');if filter='*' then filter:='';
   mft_filename:=cmd.readString ('mft_filename');
-  sql:=cmd.readFlag ('db3');
+  sql:=cmd.readFlag ('db3') or cmd.readFlag ('sqlite');
   csv:=cmd.readFlag ('csv');
   encoding:=cmd.readString ('encoding');
   separator:=cmd.readString ('separator');
   first_record:=cmd.readint ('first_record');
   last_record:=cmd.readint ('last_record');
   one_record:=cmd.readint ('record');
-  dr_backup:=cmd.readFlag ('dr_backup');if mft_filename<>'' then dr_backup:=false;
+  datarun_opt:=cmd.readFlag ('dr') or cmd.readFlag ('datarun');
+  dr_backup:=cmd.readFlag ('dr_backup') or cmd.readFlag ('carve');
+  deleted_opt:=cmd.readFlag ('dt') or cmd.readFlag ('deleted');
+  backup_opt:=cmd.readFlag ('mft_backup');
+  outfilename:=cmd.readString ('out');
 
-  if sql=true then if create_db(encoding)=false then begin writeln ('create_db failed');exit; end;
-  mft_parse (drive,filter,cmd.readFlag ('dr'),cmd.readFlag ('dt'),cmd.readFlag ('mft_backup'));
+  if cmd.readFlag ('all') then first_record:=0;
+
+  // --out applies to whichever output mode is active
+  if outfilename<>'' then
+    begin
+    if sql then db3filename:=outfilename;
+    if csv then csvfilename:=outfilename;
+    if backup_opt then dmpfilename:=outfilename;
+    end;
+
+  // fail loudly instead of silently ignoring invalid combinations
+  if datarun_opt and (filter='') and (one_record=-1) then
+    begin writeln('Error : --datarun requires --filter or --record');exit;end;
+  if dr_backup and not datarun_opt then
+    begin writeln('Error : --carve requires --datarun');exit;end;
+  if dr_backup and (mft_filename<>'') then
+    begin writeln('Error : --carve is not supported in offline mode');exit;end;
+  if backup_opt and (mft_filename<>'') then
+    begin writeln('Error : --mft_backup is not supported in offline mode');exit;end;
+
+  if sql=true then if create_db(encoding,db3filename)=false then begin writeln ('create_db failed');exit; end;
+  if 1=0 then //performance test
+     begin
+     writeln(FormatDateTime('c', now));
+     Trans.StartTransaction;
+     for count:=1 to 200000 do insert_db(1,1,'abcdef','abcdef',1,'abcdef','abcdef','abcdef','abcdef',1,1);
+     Trans.commit;
+     writeln(FormatDateTime('c', now));
+     end
+     else mft_parse (drive,filter,datarun_opt,deleted_opt,backup_opt);
   if sql=true then if close_db=false then begin writeln ('close_db failed');exit; end;
 
 end.
