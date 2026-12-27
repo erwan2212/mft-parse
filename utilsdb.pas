@@ -10,11 +10,21 @@ uses
     db,          // Pour les opérations de base de données
     SysUtils,windows;
 
+type
+  TSQLite3ConnectionX = class(TSQLite3Connection)
+  public
+    // Run raw SQL straight through sqlite3_exec, bypassing the FCL transaction
+    // layer. Required for PRAGMAs (journal_mode, synchronous, locking_mode)
+    // that SQLite refuses to change while a transaction is active.
+    procedure RunRaw(const sql: string);
+  end;
+
 var
     //
-  Conn: TSQLite3Connection;
+  Conn: TSQLite3ConnectionX;
   Trans: TSQLTransaction;
   Query: TSQLQuery=nil;
+  InsertPrepared: Boolean = false;
 
   function insert_db_wide(MFT_Record_No:dword;ParentReferenceNo:int64;filename,filepath:widestring;filesize:int64;FileCreationTime,FileChangeTime,LastWriteTime,LastAccessTime:string;FileAttributes:dword;flags:word):boolean;
   function insert_db(MFT_Record_No:dword;ParentReferenceNo:int64;filename,filepath:string;filesize:int64;FileCreationTime,FileChangeTime,LastWriteTime,LastAccessTime:string;FileAttributes:dword;flags:word):boolean;
@@ -27,6 +37,11 @@ var
 
 implementation
 
+procedure TSQLite3ConnectionX.RunRaw(const sql: string);
+begin
+  execsql(sql);  // inherited protected helper: sqlite3_exec on the raw handle
+end;
+
 function insert_db_wide(MFT_Record_No:dword;ParentReferenceNo:int64;filename,filepath:widestring;filesize:int64;FileCreationTime,FileChangeTime,LastWriteTime,LastAccessTime:string;FileAttributes:dword;flags:word):boolean;
 var
   //Query: TSQLQuery;
@@ -34,15 +49,22 @@ var
 begin
   result:=false;
    //Trans.StartTransaction;
-   if query=nil then
+   // Prepare the INSERT statement ONCE; re-assigning SQL.Text per row would
+   // trigger OnChangeSQL -> UnPrepare + SQL re-parse + sqlite3_prepare_v2 on
+   // every record (millions of recompiles). Set it once, reuse the statement.
+   if not InsertPrepared then
       begin
-        Query := TSQLQuery.Create(nil);
-        Query.Database := Conn;
-        end;
+        if query=nil then
+          begin
+            Query := TSQLQuery.Create(nil);
+            Query.Database := Conn;
+          end;
+        Query.SQL.Text := 'INSERT INTO files (MFT_Record_No, ParentReferenceNo, FileName, FilePath, FileSize, FileCreationTime, FileChangeTime, LastWriteTime, LastAccessTime, FileAttributes, Flags) ' +
+                          'VALUES (:MFT_Record_No, :ParentReferenceNo, :FileName, :FilePath, :FileSize, :FileCreationTime, :FileChangeTime, :LastWriteTime, :LastAccessTime, :FileAttributes, :Flags)';
+        InsertPrepared := true;
+      end;
 
    // Insertion d'un enregistrement
-         Query.SQL.Text := 'INSERT INTO files (MFT_Record_No, ParentReferenceNo, FileName, FilePath, FileSize, FileCreationTime, FileChangeTime, LastWriteTime, LastAccessTime, FileAttributes, Flags) ' +
-                           'VALUES (:MFT_Record_No, :ParentReferenceNo, :FileName, :FilePath, :FileSize, :FileCreationTime, :FileChangeTime, :LastWriteTime, :LastAccessTime, :FileAttributes, :Flags)';
          Query.Params.ParamByName('MFT_Record_No').AsInteger := MFT_Record_No;
          Query.Params.ParamByName('ParentReferenceNo').AsLargeInt := ParentReferenceNo;
          Query.Params.ParamByName('FileName').AswideString := FileName;
@@ -74,16 +96,22 @@ var
 begin
   result:=false;
    //Trans.StartTransaction;
-   if query=nil then
+   // Prepare the INSERT statement ONCE; re-assigning SQL.Text per row would
+   // trigger OnChangeSQL -> UnPrepare + SQL re-parse + sqlite3_prepare_v2 on
+   // every record (millions of recompiles). Set it once, reuse the statement.
+   if not InsertPrepared then
       begin
-        Query := TSQLQuery.Create(nil);
-        Query.Database := Conn;
-        end;
+        if query=nil then
+          begin
+            Query := TSQLQuery.Create(nil);
+            Query.Database := Conn;
+          end;
+        Query.SQL.Text := 'INSERT INTO files (MFT_Record_No, ParentReferenceNo, FileName, FilePath, FileSize, FileCreationTime, FileChangeTime, LastWriteTime, LastAccessTime, FileAttributes, Flags) ' +
+                          'VALUES (:MFT_Record_No, :ParentReferenceNo, :FileName, :FilePath, :FileSize, :FileCreationTime, :FileChangeTime, :LastWriteTime, :LastAccessTime, :FileAttributes, :Flags)';
+        InsertPrepared := true;
+      end;
 
    // Insertion d'un enregistrement
-         Query.SQL.Text := 'INSERT INTO files (MFT_Record_No, ParentReferenceNo, FileName, FilePath, FileSize, FileCreationTime, FileChangeTime, LastWriteTime, LastAccessTime, FileAttributes, Flags) ' +
-                           'VALUES (:MFT_Record_No, :ParentReferenceNo, :FileName, :FilePath, :FileSize, :FileCreationTime, :FileChangeTime, :LastWriteTime, :LastAccessTime, :FileAttributes, :Flags)';
-         //Query.Prepare;
          Query.Params.ParamByName('MFT_Record_No').AsInteger := MFT_Record_No;
          Query.Params.ParamByName('ParentReferenceNo').AsLargeInt := ParentReferenceNo;
          Query.Params.ParamByName('FileName').AsString := FileName;
@@ -129,7 +157,7 @@ begin
   result:=false;
   try
   //init
-  Conn := TSQLite3Connection.Create(nil);
+  Conn := TSQLite3ConnectionX.Create(nil);
   Trans := TSQLTransaction.Create(nil);
   Query := TSQLQuery.Create(nil);
   //config
@@ -140,7 +168,17 @@ begin
   //Query.Transaction := Trans; //needed?
   //
   Conn.Open;
+  // Speed pragmas. journal_mode=OFF + synchronous=OFF trade crash-recovery for
+  // speed; acceptable here because the DB is regenerated from the MFT on demand.
+  // These must run BEFORE a transaction is open (SQLite rejects them inside one),
+  // so they go through sqlite3_exec directly via RunRaw rather than ExecuteDirect
+  // (which would auto-start the transaction). cache_size is in KiB.
+  Conn.RunRaw('PRAGMA journal_mode = OFF;');
+  Conn.RunRaw('PRAGMA synchronous = OFF;');
+  Conn.RunRaw('PRAGMA temp_store = MEMORY;');
+  Conn.RunRaw('PRAGMA cache_size = -65536;');
   Trans.StartTransaction;
+  InsertPrepared := false;
   //writeln('query.Transaction.Active='+BoolToStr (query.Transaction.Active)) ;
 
   //sqlite_version;
@@ -200,6 +238,7 @@ end;
 function close_db:boolean;
 begin
   result:=false;
+  InsertPrepared := false;
   try
   Query.Free;
   trans.Commit ;;
