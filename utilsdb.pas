@@ -28,6 +28,7 @@ var
 
   function insert_db_wide(MFT_Record_No:dword;ParentReferenceNo:int64;filename,filepath:widestring;filesize:int64;FileCreationTime,FileChangeTime,LastWriteTime,LastAccessTime:string;FileAttributes:dword;flags:word):boolean;
   function insert_db(MFT_Record_No:dword;ParentReferenceNo:int64;filename,filepath:string;filesize:int64;FileCreationTime,FileChangeTime,LastWriteTime,LastAccessTime:string;FileAttributes:dword;flags:word):boolean;
+  function delete_db_files(const dbname:string):boolean;
   function create_db(encoding:string='';dbname:string='mft.db3'):boolean;
   function close_db:boolean;
   procedure sqlite_version();
@@ -148,13 +149,60 @@ YYYY-MM-DD HH:MM:SS.SSS
 ... or else dont use date and time functions against the stored data
 }
 
+// Delete the previous database (and any leftover WAL/journal files) so that
+// every new scan starts from a clean slate instead of appending to the old one.
+// Returns false if any file could not be removed, or if the main database file
+// still exists afterwards (e.g. locked by another process, read-only, no rights).
+function delete_db_files(const dbname:string):boolean;
+var
+  names: array of string;
+  i: integer;
+begin
+  result:=true;
+  SetLength(names,4);
+  names[0]:=dbname;
+  names[1]:=dbname+'-journal';
+  names[2]:=dbname+'-wal';
+  names[3]:=dbname+'-shm';
+  for i:=0 to High(names) do
+    if FileExists(names[i]) then
+      begin
+      try
+        if not SysUtils.DeleteFile(names[i]) then
+          begin
+          writeln('ERROR : could not delete previous file '+names[i]);
+          result:=false;
+          end;
+      except
+        on e:exception do
+          begin
+          writeln('ERROR : could not delete previous file '+names[i]+' : '+e.message);
+          result:=false;
+          end;
+      end;
+      end;
+  // Belt and braces : verify the main database file is really gone.
+  if FileExists(dbname) then
+    begin
+    writeln('ERROR : previous database '+dbname+' still exists after deletion attempt.');
+    writeln('        Close any program holding it open (PowerShell, sqlite browser, ...) and retry.');
+    result:=false;
+    end;
+end;
+
 function create_db(encoding:string='';dbname:string='mft.db3'):boolean;
 var
 //Query: TSQLQuery;
   lib:thandle;
 begin
-  {$i-}deletefile(PChar(dbname)){$i-};
   result:=false;
+  // Every new scan must flush the previous DB. If the old file cannot be
+  // deleted, abort instead of silently appending to a stale database.
+  if not delete_db_files(dbname) then
+    begin
+    writeln('ERROR : previous database could not be flushed - aborting to avoid mixing scans.');
+    exit;
+    end;
   try
   //init
   Conn := TSQLite3ConnectionX.Create(nil);

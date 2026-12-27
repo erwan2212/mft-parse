@@ -152,6 +152,35 @@ mft-win32.exe --drive=f: --record=26375 --datarun --carve
 mft-win32.exe --drive=f: --dt
 ```
 
+## SQLite Schema (`mft.db3`)
+
+The `--sqlite` dump creates a single table named `files`. Every new scan **flushes the previous database first**: the old file (plus any leftover `-journal`/`-wal`/`-shm` files) is deleted before the new scan starts, and the scan aborts with an error if the old file cannot be deleted — so a scan can never mix results with a stale database.
+
+| Column | Type | Description |
+|---|---|---|
+| `ID` | INTEGER PRIMARY KEY | Auto-increment row identifier (not the MFT record number) |
+| `MFT_Record_No` | INTEGER | MFT record number of the file |
+| `ParentReferenceNo` | INTEGER | Record number of the parent directory (low word of the file-name attribute's directory reference) |
+| `FileName` | TEXT | File name — often the 8.3 short (DOS) name, e.g. `WINDOW~1.VDI` |
+| `FilePath` | TEXT | Full path reconstructed from the directory tree; `*` means a parent could not be resolved |
+| `FileSize` | INTEGER | File size in bytes (from the `$DATA` attribute) |
+| `FileCreationTime` | TEXT | Record creation time — local time, regional text format |
+| `FileChangeTime` | TEXT | Last content change — the most reliable timestamp of the set |
+| `LastWriteTime` | TEXT | Last change of the MFT record itself (metadata included) |
+| `LastAccessTime` | TEXT | Unreliable: last-access updates can be disabled |
+| `FileAttributes` | INTEGER | Standard-information attributes (see the *File Attributes* table above) |
+| `Flags` | INTEGER | Record flags (see the *Record Flags* table above): `0` = deleted, `1` = in use, `2`/`3` = directory |
+
+### Notes and caveats
+
+- **Datetimes are text**, formatted with the regional settings of the machine. Do not apply SQLite date/time functions to these columns — use string functions instead.
+- **Deleted files** are only stored when `--deleted` is used (records with flags `0`); a normal scan stores the in-use records.
+- **Known issue — duplicate rows:** some scans insert a contiguous range of records twice. Before aggregating, check `SELECT COUNT(*), COUNT(DISTINCT MFT_Record_No) FROM files;` and deduplicate when needed, e.g.:
+  ```sql
+  SELECT DISTINCT MFT_Record_No, FileName, FilePath, FileSize
+  FROM files ORDER BY FileSize DESC LIMIT 10;
+  ```
+
 ## Querying the SQLite Database
 
 The `select-*.ps1` scripts query `mft.db3` via PowerShell. Download **System.Data.SQLite** for PowerShell (recommended: `sqlite-netFx46-binary-bundle-x64-2015-1.0.119.0`) from <https://www.sqlite.org/download.html>.

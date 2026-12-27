@@ -24,7 +24,7 @@
     <RunParams>
       <local>
         <FormatVersion Value="1"/>
-        <CommandLineParams Value="--first_record=0 --drive=f:"/>
+        <CommandLineParams Value="--drive=f: --mft_filename=_$mft --filter=mft"/>
       </local>
     </RunParams>
     <Units Count="4">
