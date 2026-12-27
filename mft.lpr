@@ -151,6 +151,11 @@ function FindAttributeByType(RecordData: TDynamicCharArray; AttributeType: DWord
     NextAttributeOffset: Word;
     TmpRecordData: TDynamicCharArray;
     TotalBytes: Word;
+    BestOffset: Word;
+    BestPriority: integer;
+    BestNameLen: integer;
+    BestP: byte;
+    BestData: TDynamicCharArray;
   begin
     New(pFileRecord);
     ZeroMemory(pFileRecord, SizeOf(TFILE_RECORD));
@@ -189,22 +194,44 @@ function FindAttributeByType(RecordData: TDynamicCharArray; AttributeType: DWord
       if (FindSpecificFileNameSpaceValue) and (AttributeType=atAttributeFileName)  then
          begin
 
-        // We test here the FileNameSpace Value directly (without any record structure)
-        if (TmpRecordData[$59]=Char($0)) {POSIX} or (TmpRecordData[$59]=Char($1)) {Win32}
-           or (TmpRecordData[$59]=Char($2))
-           or (TmpRecordData[$59]=Char($3)) {Win32&DOS} then
-              begin
-              SetLength(result,pRecordAttribute^.Length);
-              result := Copy(TmpRecordData,0,pRecordAttribute^.Length);
-              end
-              else
-              begin
-              NextAttributeOffset := NextAttributeOffset + pRecordAttribute^.Length;
-              SetLength(TmpRecordData,TotalBytes-(NextAttributeOffset-1));
-              TmpRecordData := Copy(RecordData,NextAttributeOffset,TotalBytes-(NextAttributeOffset-1));
-              // Recursive Call : finds next matching attributes
-              result := FindAttributeByType(TmpRecordData,AttributeType,true);
-              end; //if (TmpRecordData[$59]=Char($0)) {POSIX} ...
+        // A record can hold several $FILE_NAME entries (name type byte at $59):
+        //   $01 = Win32 long name  (the original name most files carry)
+        //   $00 = POSIX name       (original)
+        //   $03 = Win32+DOS combined name (already 8.3-legal, e.g. pagefile.sys)
+        //   $02 = auto-generated 8.3 short name (alias, e.g. SSHLPR~1.BAK)
+        // Prefer original names; only fall back to the 8.3 alias when no
+        // original entry exists. Equal priority is broken by the longest name.
+        BestOffset := 0;
+        BestPriority := -1;
+        BestNameLen := -1;
+        BestData := nil;
+        while pRecordAttribute^.AttributeType <> $FFFFFFFF do begin
+          if pRecordAttribute^.AttributeType = atAttributeFileName then begin
+            if TmpRecordData[$59]=Char($1) then BestP := 3        {Win32 long name}
+            else if TmpRecordData[$59]=Char($0) then BestP := 2   {POSIX name}
+            else if TmpRecordData[$59]=Char($3) then BestP := 2   {Win32+DOS combined}
+            else BestP := 1;                                      {$02 generated 8.3 alias}
+            if (BestP > BestPriority) or
+               ((BestP = BestPriority) and (Byte(TmpRecordData[$58]) > BestNameLen)) then begin
+              BestPriority := BestP;
+              BestNameLen := Byte(TmpRecordData[$58]);
+              BestOffset := NextAttributeOffset;
+              SetLength(BestData,pRecordAttribute^.Length);
+              BestData := Copy(TmpRecordData,0,pRecordAttribute^.Length);
+            end;
+          end;
+          NextAttributeOffset := NextAttributeOffset + pRecordAttribute^.Length;
+          SetLength(TmpRecordData,TotalBytes-(NextAttributeOffset-1));
+          TmpRecordData := Copy(RecordData,NextAttributeOffset,TotalBytes-(NextAttributeOffset-1));
+          CopyMemory(pRecordAttribute, @TmpRecordData[0], SizeOf(TRECORD_ATTRIBUTE));
+        end;
+
+        if BestPriority >= 0 then begin
+          if AttributeOffset<>nil then copymemory(AttributeOffset,@BestOffset,sizeof(word));
+          result := BestData;
+        end
+        else
+          result := nil;
 
               end
               else

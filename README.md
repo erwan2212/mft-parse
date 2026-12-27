@@ -69,6 +69,21 @@ FileCreationTime | FileChangeTime | LastWriteTime | LastAccessTime |
 CurrentRecordLocator | resident | location | flags
 ```
 
+### Long names vs. 8.3 short names
+
+An MFT record can hold several `$FILE_NAME` entries, each tagged with a name-type (namespace) byte:
+
+| Value | Namespace | Meaning |
+|---|---|---|
+| `0x00` | POSIX | Original name, no 8.3 alias generated |
+| `0x01` | Win32 | The original long filename most files carry |
+| `0x02` | DOS | Auto-generated 8.3 short-name alias (e.g. `SSHLPR~1.BAK`) |
+| `0x03` | Win32+DOS | Combined entry used when the name is already 8.3-legal (e.g. `pagefile.sys`) |
+
+The parser scans every `$FILE_NAME` entry of a record and keeps the **original** name (namespace `0x01`, `0x00` or `0x03`), falling back to the generated 8.3 alias (`0x02`) only when the record has no original entry. Ties are broken by the longest name. `FileName` and the reconstructed `FilePath` therefore show long names whenever the MFT stores them.
+
+Caveat: a few records — typically directories created by tools that only write the DOS name — store *only* the 8.3 alias in the MFT (the long name exists solely in the parent directory's index). For those, the 8.3 form is all the record contains and cannot be recovered from the record itself.
+
 ## Understanding the Timestamp Fields
 
 - **FileCreationTime** — when the record was created on the partition. Moving a file to a different partition updates this value while the content stays unchanged, so it can legitimately be *later* than the change time.
@@ -177,6 +192,7 @@ The `--sqlite` dump creates a single table named `files`. Every new scan **flush
 
 ### Notes and caveats
 
+- **`FileName` holds the original long name** when the MFT record stores one (see *Long names vs. 8.3 short names* above); the generated 8.3 alias is used only as a fallback. A small number of directories still show 8.3 names because their records contain no long-name entry.
 - **Datetimes are text**, formatted with the regional settings of the machine. Do not apply SQLite date/time functions to these columns — use string functions instead.
 - **Deleted records are included in every scan** — the store condition is `(bdeleted=false) or ((bdeleted=true) and (Flags=0))`, so without `--deleted` everything passes: records that are deleted but still have a name and a `$DATA` attribute are stored too, which can inflate size totals and "biggest files" lists. `--deleted` narrows the scan to flags exactly `0` (it skips deleted directories, flags `0x02`/`0x06`). For in-use entries only, query with `WHERE (Flags & 1) = 1`.
 - **Duplicate rows — fixed:** earlier builds computed `record_number * BytesPerFileRecord` in 32-bit arithmetic. On the i386 target the product wraps at record 2,097,152, so on a full C: scan, records 2,097,152 and above (517,632 positions) were read from the wrong location and inserted twice, and the MFT tail was never read correctly. Record locators now use `Int64` arithmetic; the rebuilt full C: scan (2,614,784 records) yields 2,577,599 rows with zero duplicates. Verify any scan with:
