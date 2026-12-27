@@ -438,6 +438,11 @@ CurrentRecordCounter: integer;
   datarun,datalen,dataoffset,j:byte;
   before,after:QWord;
   buf:array of byte;
+  // Block cache : read the MFT 1 MiB at a time instead of one 1 KiB
+  // ReadFile per record (removes almost all system calls on big volumes)
+  Block: array of byte;
+  BlockCount, BlockFirst: integer;
+  n: int64;
   //
   //InBuf: TSTARTING_VCN_INPUT_BUFFER;
   //OutBuf: PRETRIEVAL_POINTERS_BUFFER;
@@ -666,15 +671,31 @@ begin
 
   if last_record=0 then last_record:=MASTER_FILE_TABLE_RECORD_COUNT-1;
   if one_record<>-1 then begin first_record:=one_record;last_record:=one_record ;end;
+
+  // Prepare the block cache : 1024 records x BytesPerFileRecord = 1 MiB
+  SetLength(MFTData,BytesPerFileRecord);
+  SetLength(Block,1024*BytesPerFileRecord);
+  BlockCount := 0;
+  BlockFirst := first_record;
+
   for CurrentRecordCounter := first_record to last_record do //0 if you want $mft etc
   begin
 
     CurrentRecordLocator := MASTER_FILE_TABLE_LOCATION + Int64(CurrentRecordCounter)*BytesPerFileRecord;
 
-    // Memory Allocation / Prepares the buffer structure which will contain each File Record
-    SetLength(MFTData,BytesPerFileRecord);
-    SetFilePointer(hDevice, Int64Rec(CurrentRecordLocator).Lo,@Int64Rec(CurrentRecordLocator).Hi, FILE_BEGIN);
-    Readfile(hDevice, PChar(MFTData)^, BytesPerFileRecord, dwread, nil);
+    // Load the next block of records when the current one is exhausted
+    if (BlockCount=0) or (CurrentRecordCounter >= BlockFirst+BlockCount) then
+    begin
+      BlockFirst := CurrentRecordCounter;
+      n := Min(int64(1024), last_record-BlockFirst+1);   // never read past the last requested record
+      SetFilePointer(hDevice, Int64Rec(CurrentRecordLocator).Lo,
+                     @Int64Rec(CurrentRecordLocator).Hi, FILE_BEGIN);
+      if not ReadFile(hDevice, Block[0], DWORD(n*BytesPerFileRecord), dwread, nil) then dwread := 0;
+      BlockCount := dwread div BytesPerFileRecord;
+      if BlockCount=0 then begin log('Error : unable to read MFT block at record '+IntToStr(BlockFirst)); break; end;
+    end;
+    // Copy the current record out of the block cache into MFTData
+    Move(Block[(CurrentRecordCounter-BlockFirst)*BytesPerFileRecord], MFTData[0], BytesPerFileRecord);
 
 
 
