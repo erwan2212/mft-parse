@@ -36,22 +36,28 @@ mft-win32.exe --help
 
 ### Options
 
-| Option | Type | Description |
-|---|---|---|
-| `--drive=<string>` | string | Drive/partition to dump the MFT for. In offline mode it is only used to build paths. Default: `c:` |
-| `--filter=<string>` | string | Optional pattern to filter files (case-insensitive substring match). `*` means no filter. |
-| `--mft_filename=<string>` | string | Optional path to an offline MFT dump to parse instead of the live volume. |
-| `--first_record=<int>` | int | Optional first MFT record to start enumerating. Default: `16` |
-| `--last_record=<int>` | int | Optional last MFT record to stop enumerating. Default: `0` (last record) |
-| `--record=<int>` | int | Optional single specific record to process. Default: `-1` (disabled) |
-| `--db3` | flag | Dump records to the SQLite database `mft.db3` |
-| `--encoding=<string>` | string | SQLite encoding. Default: `utf-8`; use `UTF-16` for characters above ASCII 127 |
-| `--csv` | flag | Dump records to `mft.csv` |
-| `--separator=<string>` | string | Replace the default `\|` CSV separator with another character |
-| `--dr` | flag | Display data runs (clusters used by a file). Requires `--filter` or `--record` |
-| `--dr_backup` | flag | Carve the file's clusters into `_<filename>`. Requires `--dr` (disabled in offline mode) |
-| `--dt` | flag | Display deleted files only |
-| `--mft_backup` | flag | Backup the MFT to `mft.dmp`. Not supported in offline mode or when the MFT is fragmented |
+| Option | Short | Type | Description |
+|---|---|---|---|
+| `--drive=<string>` | `-d` | string | Drive/partition to dump the MFT for. In offline mode it is only used to build paths. Default: `c:` |
+| `--filter=<string>` | `-f` | string | Optional pattern to filter files (case-insensitive substring match). `*` means no filter. |
+| `--mft_filename=<string>` | `-o` | string | Optional path to an offline MFT dump to parse instead of the live volume. |
+| `--first_record=<int>` | | int | Optional first MFT record to start enumerating. Default: `16` |
+| `--last_record=<int>` | | int | Optional last MFT record to stop enumerating. Default: `0` (last record) |
+| `--record=<int>` | `-r` | int | Optional single specific record to process. Default: `-1` (disabled) |
+| `--sqlite` | | flag | Dump records to a SQLite database (default file `mft.db3`) |
+| `--encoding=<string>` | | string | SQLite encoding. Default: `utf-8`; use `UTF-16` for characters above ASCII 127 |
+| `--csv` | | flag | Dump records to a CSV file (default file `mft.csv`) |
+| `--separator=<string>` | | string | Replace the default `\|` CSV separator with another character |
+| `--datarun` | | flag | Display data runs (clusters used by a file). Requires `--filter` or `--record` |
+| `--carve` | | flag | Carve the file's clusters into `_<filename>`. Requires `--datarun` (not supported in offline mode) |
+| `--deleted` | | flag | Display deleted files only |
+| `--all` | | flag | Start enumeration at record 0 (includes system records such as `$MFT`) |
+| `--mft_backup` | | flag | Backup the MFT (default file `mft.dmp`). Not supported in offline mode or when the MFT is fragmented |
+| `--out=<file>` | | string | Output file for `--csv` / `--sqlite` / `--mft_backup` |
+
+Backward-compatible aliases: `--db3` = `--sqlite`, `--dr` = `--datarun`, `--dr_backup` = `--carve`, `--dt` = `--deleted`.
+
+Invalid combinations are rejected with an error (e.g. `--carve` without `--datarun`, `--mft_backup` with an offline dump).
 
 ## Output Fields
 
@@ -119,9 +125,9 @@ extents-win64.exe f:\$MFT c:\temp\mft.dmp
 Or, using this tool itself:
 
 ```bat
-mft-win32.exe --drive=f: --filter=$mft --first_record=0 --last_record=15 --dr --dr_backup
+mft-win32.exe --drive=f: --filter=$mft --first_record=0 --last_record=15 --datarun --carve
 :: $MFT is always record 0:
-mft-win32.exe --drive=f: --record=0 --dr --dr_backup
+mft-win32.exe --drive=f: --record=0 --datarun --carve
 ```
 
 Then parse the dump:
@@ -137,7 +143,7 @@ mft-win32.exe --drive=f: --mft_filename=c:\temp\mft.dmp --db3
 Carve a specific record's clusters into `_<filename>`:
 
 ```bat
-mft-win32.exe --drive=f: --record=26375 --dr --dr_backup
+mft-win32.exe --drive=f: --record=26375 --datarun --carve
 ```
 
 ### Deleted-file enumeration
