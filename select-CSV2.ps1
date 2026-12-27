@@ -3,7 +3,7 @@ $databasePath = Resolve-Path "mft.db3"
 $outputCsvPath = "files.csv"
 
 # Charger l'assembly SQLite
-#Add-Type -Path "C:\Program Files\System.Data.SQLite\2015\bin\System.Data.SQLite.dll"
+#Add-Type -Path ".\sqlite-netFx46-binary-bundle-x64-2015-1.0.119.0\System.Data.SQLite.dll"
 Add-Type -Path ".\sqlite-netFx46-binary-bundle-x64-2015-1.0.119.0\System.Data.SQLite.dll"
 
 # Créer une connexion SQLite

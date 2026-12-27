@@ -4,7 +4,7 @@ $tableName = "files"
 $outputCsvPath = "mft.csv"
 
 # https://system.data.sqlite.org/index.html/doc/trunk/www/downloads-unsup.wiki
-Add-Type -Path "C:\Program Files\System.Data.SQLite\2015\bin\System.Data.SQLite.dll"
+Add-Type -Path ".\sqlite-netFx46-binary-bundle-x64-2015-1.0.119.0\System.Data.SQLite.dll"
 
 # Créer une connexion à la base de données SQLite
 $connectionString = "Data Source=$databasePath;Version=3;"

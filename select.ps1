@@ -1,6 +1,6 @@
 # Import the SQLite module
 # https://system.data.sqlite.org/index.html/doc/trunk/www/downloads-unsup.wiki
-#Add-Type -Path "C:\Program Files\System.Data.SQLite\2015\bin\System.Data.SQLite.dll"
+#Add-Type -Path ".\sqlite-netFx46-binary-bundle-x64-2015-1.0.119.0\System.Data.SQLite.dll"
 Add-Type -Path ".\sqlite-netFx46-binary-bundle-x64-2015-1.0.119.0\System.Data.SQLite.dll"
 
 # Path to the SQLite database file
@@ -105,7 +105,7 @@ function Execute-SQLiteQuery {
     $connectionString = "Data Source=$databasePath;Version=3;"
     $connection = New-Object System.Data.SQLite.SQLiteConnection
     $connection.ConnectionString = $connectionString
-    $connection.Open
+    $connection.Open()
 
     # Create a command to execute the SQL query
     $command = $connection.CreateCommand()

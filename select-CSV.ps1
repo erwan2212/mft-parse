@@ -6,14 +6,14 @@ $outputCsvPath = "files.csv"
 
 # Import the SQLite module
 # https://system.data.sqlite.org/index.html/doc/trunk/www/downloads-unsup.wiki
-#Add-Type -Path "C:\Program Files\System.Data.SQLite\2015\bin\System.Data.SQLite.dll"
+#Add-Type -Path ".\sqlite-netFx46-binary-bundle-x64-2015-1.0.119.0\System.Data.SQLite.dll"
 Add-Type -Path ".\sqlite-netFx46-binary-bundle-x64-2015-1.0.119.0\System.Data.SQLite.dll"
 
 # Créer la connexion à la base de données
-$connectionString = "Data Source=$dbPath;Version=3;"
+$connectionString = "Data Source=$databasePath;Version=3;"
 $connection = New-Object System.Data.SQLite.SQLiteConnection
 $connection.ConnectionString = $connectionString
-$connection.Open
+$connection.Open()
 
 # Définir la requête SQL pour récupérer toutes les données de la table "files"
 $query = "SELECT * FROM files"
@@ -27,7 +27,7 @@ $command.CommandText = $query
 $reader = $command.ExecuteReader
 
 # Créer un tableau pour stocker les résultats
-$data = @()
+$data = [System.Collections.Generic.List[object]]::new()
 
 # Lire les données ligne par ligne
 while ($reader.Read) {
@@ -47,7 +47,7 @@ while ($reader.Read) {
         Flags              = $reader["Flags"]
     }
     # Ajouter l'objet au tableau de résultats
-    $data += $row
+    $data.Add($row)
 }
 
 # Fermer le lecteur et la connexion
