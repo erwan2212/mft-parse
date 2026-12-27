@@ -102,9 +102,11 @@ CurrentRecordLocator | resident | location | flags
 |---|---|
 | `0x00` | Record is not in use (deleted) |
 | `0x01` | Record is in use |
-| `0x02` | Record is a directory (file-name index present) |
+| `0x02` | Deleted directory (in-use record + file-name index present) |
 | `0x04` | Record is an extension (set for records in `$Extend`) |
 | `0x08` | Special index present (set for non-directory records containing an index: `$Secure`, `$ObjID`, `$Quota`, `$Reparse`) |
+
+Combinations: `0x03` = in-use directory (0x01 | 0x02), `0x06` = deleted directory, `0x0C` = deleted directory with a special index. Note `--deleted` matches only flags exactly `0`, so it skips deleted directories (flags `0x02`).
 
 ## Typical Workflows
 
@@ -130,10 +132,10 @@ mft-win32.exe --drive=f: --filter=$mft --first_record=0 --last_record=15 --datar
 mft-win32.exe --drive=f: --record=0 --datarun --carve
 ```
 
-Then parse the dump:
+Then parse the carved `_$MFT` file from the current folder:
 
 ```bat
-mft-win32.exe --drive=f: --mft_filename=c:\temp\mft.dmp --db3
+mft-win32.exe --drive=f: --mft_filename=_$MFT --db3
 ```
 
 (Skip `--db3` to dump to the console instead.)
@@ -145,6 +147,8 @@ Carve a specific record's clusters into `_<filename>`:
 ```bat
 mft-win32.exe --drive=f: --record=26375 --datarun --carve
 ```
+
+`--carve` writes `_<filename>` into the current folder.
 
 ### Deleted-file enumeration
 
@@ -169,13 +173,13 @@ The `--sqlite` dump creates a single table named `files`. Every new scan **flush
 | `LastWriteTime` | TEXT | Last change of the MFT record itself (metadata included) |
 | `LastAccessTime` | TEXT | Unreliable: last-access updates can be disabled |
 | `FileAttributes` | INTEGER | Standard-information attributes (see the *File Attributes* table above) |
-| `Flags` | INTEGER | Record flags (see the *Record Flags* table above): `0` = deleted, `1` = in use, `2`/`3` = directory |
+| `Flags` | INTEGER | Record flags (see the *Record Flags* table above): `0` = deleted file, `1` = in use, `2` = deleted directory, `3` = in-use directory |
 
 ### Notes and caveats
 
 - **Datetimes are text**, formatted with the regional settings of the machine. Do not apply SQLite date/time functions to these columns — use string functions instead.
-- **Deleted files** are only stored when `--deleted` is used (records with flags `0`); a normal scan stores the in-use records.
-- **Duplicate rows — fixed:** earlier builds computed `record_number * BytesPerFileRecord` in 32-bit arithmetic. On the i386 target the product wraps at record 2,097,152, so scans beyond that point re-read records and inserted them twice, and the MFT tail was never read correctly (a full C: scan duplicated 500,391 records and lost the 509,882 trailing records above 2,104,901). Record locators now use `Int64` arithmetic; the rebuilt full C: scan (2,614,784 records) yields 2,577,599 rows with zero duplicates. Verify any scan with:
+- **Deleted records are included in every scan** — the store condition is `(bdeleted=false) or ((bdeleted=true) and (Flags=0))`, so without `--deleted` everything passes: records that are deleted but still have a name and a `$DATA` attribute are stored too, which can inflate size totals and "biggest files" lists. `--deleted` narrows the scan to flags exactly `0` (it skips deleted directories, flags `0x02`/`0x06`). For in-use entries only, query with `WHERE (Flags & 1) = 1`.
+- **Duplicate rows — fixed:** earlier builds computed `record_number * BytesPerFileRecord` in 32-bit arithmetic. On the i386 target the product wraps at record 2,097,152, so on a full C: scan, records 2,097,152 and above (517,632 positions) were read from the wrong location and inserted twice, and the MFT tail was never read correctly. Record locators now use `Int64` arithmetic; the rebuilt full C: scan (2,614,784 records) yields 2,577,599 rows with zero duplicates. Verify any scan with:
   ```sql
   SELECT COUNT(*), COUNT(DISTINCT MFT_Record_No) FROM files;
   ```
